@@ -1,0 +1,16 @@
+[project]
+name = "rtsa"
+version = "0.1.0"
+description = "Real-time streaming analytics: partitioned stream, Lambda-style handlers, windowed metrics and a live dashboard"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+dashboard = ["flask>=2.2"]
+dev = ["pytest>=7", "flask>=2.2"]
+kafka = ["kafka-python>=2.0"]
+aws = ["boto3>=1.28"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
