@@ -1,0 +1,84 @@
+"""Command line.
+
+    python -m rtsa run --events 50000          # replay a synthetic stream and print a summary
+    python -m rtsa windows --db metrics.db     # show the last windows of a metrics store
+"""
+import argparse
+import datetime as dt
+import os
+import statistics
+import time
+
+from .events import generate
+from .pipeline import run
+from .store import MetricsStore
+
+
+def _fmt_window(ms: int) -> str:
+    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%H:%M")
+
+
+def print_windows(store: MetricsStore, limit: int) -> None:
+    print(f"{'window':>6} {'final':>5} {'views':>6} {'carts':>6} {'buys':>5} {'revenue':>10} {'users':>6} {'late':>5}")
+    for w in store.windows(limit):
+        print(f"{_fmt_window(w['window_ms']):>6} {'yes' if w['is_final'] else 'open':>5} {w['page_views']:>6} "
+              f"{w['add_to_cart']:>6} {w['purchases']:>5} {w['revenue']:>10.2f} {w['active_users']:>6} "
+              f"{w['late_events']:>5}")
+
+
+def cmd_run(args) -> None:
+    if args.db != ":memory:" and os.path.exists(args.db):
+        os.remove(args.db)
+    store = MetricsStore(args.db)
+    started = time.perf_counter()
+    pipeline = run(generate(args.events, seed=args.seed, rate_per_sec=args.rate), store,
+                   partitions=args.partitions, window_s=args.window, allowed_lateness_s=args.lateness,
+                   batch_size=args.batch_size)
+    elapsed = time.perf_counter() - started
+
+    t = store.totals()
+    print(f"processed {args.events:,} events in {elapsed:.2f}s ({args.events / elapsed:,.0f} events/s)\n")
+    print_windows(store, args.show)
+    print(f"\ncounted {t['events']:,}  late-but-counted {t['late_events']:,}  too late {t['too_late']:,}  "
+          f"dead letters {t['dead_letters']:,}  final windows {t['final_windows']}")
+    print(f"revenue {t['revenue']:,.2f}  conversion (purchases / page views) {t['conversion_rate']:.2%}")
+    print(f"dead-letter reasons: {store.dead_letter_reasons()}\n")
+    for m in pipeline.mappings:
+        d = sorted(m.stats.durations_ms)
+        p95 = d[int(len(d) * 0.95) - 1] if d else 0
+        print(f"{m.function_name:<20} invocations {m.stats.invocations:>5}  retries {m.stats.retries}  "
+              f"dlq {m.stats.sent_to_dlq}  batch ms p50 {statistics.median(d) if d else 0:.2f} p95 {p95:.2f}")
+
+
+def cmd_windows(args) -> None:
+    store = MetricsStore(args.db)
+    print_windows(store, args.show)
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(prog="rtsa", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    r = sub.add_parser("run", help="replay a synthetic stream through the pipeline")
+    r.add_argument("--events", type=int, default=20_000)
+    r.add_argument("--seed", type=int, default=42)
+    r.add_argument("--rate", type=float, default=40.0, help="average events per second of event time")
+    r.add_argument("--partitions", type=int, default=4)
+    r.add_argument("--window", type=int, default=60, help="window size in seconds")
+    r.add_argument("--lateness", type=int, default=30, help="allowed lateness in seconds")
+    r.add_argument("--batch-size", type=int, default=100)
+    r.add_argument("--db", default=":memory:")
+    r.add_argument("--show", type=int, default=10, help="windows to print")
+    r.set_defaults(func=cmd_run)
+
+    w = sub.add_parser("windows", help="print the latest windows from a metrics database")
+    w.add_argument("--db", default="metrics.db")
+    w.add_argument("--show", type=int, default=15)
+    w.set_defaults(func=cmd_windows)
+
+    args = ap.parse_args(argv)
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
