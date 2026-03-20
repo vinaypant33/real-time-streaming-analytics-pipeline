@@ -1,6 +1,7 @@
 """Command line.
 
     python -m rtsa run --events 50000          # replay a synthetic stream and print a summary
+    python -m rtsa live --port 8050            # paced live stream + dashboard at http://127.0.0.1:8050
     python -m rtsa windows --db metrics.db     # show the last windows of a metrics store
 """
 import argparse
@@ -50,6 +51,21 @@ def cmd_run(args) -> None:
               f"dlq {m.stats.sent_to_dlq}  batch ms p50 {statistics.median(d) if d else 0:.2f} p95 {p95:.2f}")
 
 
+def cmd_live(args) -> None:
+    from .dashboard.app import create_app
+    from .live import LiveRunner
+    from .pipeline import Pipeline
+
+    if os.path.exists(args.db):
+        os.remove(args.db)
+    pipeline = Pipeline(MetricsStore(args.db), partitions=args.partitions, window_s=args.window,
+                        allowed_lateness_s=args.lateness)
+    runner = LiveRunner(pipeline, rate=args.rate, speedup=args.speedup, seed=args.seed)
+    runner.start()
+    print(f"streaming ~{args.rate * args.speedup:.0f} events/s into {args.db}; dashboard on http://{args.host}:{args.port}")
+    create_app(args.db, runner.status).run(host=args.host, port=args.port, threaded=True)
+
+
 def cmd_windows(args) -> None:
     store = MetricsStore(args.db)
     print_windows(store, args.show)
@@ -70,6 +86,18 @@ def main(argv=None) -> None:
     r.add_argument("--db", default=":memory:")
     r.add_argument("--show", type=int, default=10, help="windows to print")
     r.set_defaults(func=cmd_run)
+
+    lv = sub.add_parser("live", help="run a paced live stream and serve the dashboard")
+    lv.add_argument("--rate", type=float, default=40.0, help="events per second of event time")
+    lv.add_argument("--speedup", type=float, default=10.0, help="event time runs this much faster than real time")
+    lv.add_argument("--seed", type=int, default=42)
+    lv.add_argument("--partitions", type=int, default=4)
+    lv.add_argument("--window", type=int, default=60)
+    lv.add_argument("--lateness", type=int, default=30)
+    lv.add_argument("--db", default="live.db")
+    lv.add_argument("--host", default="127.0.0.1")
+    lv.add_argument("--port", type=int, default=8050)
+    lv.set_defaults(func=cmd_live)
 
     w = sub.add_parser("windows", help="print the latest windows from a metrics database")
     w.add_argument("--db", default="metrics.db")

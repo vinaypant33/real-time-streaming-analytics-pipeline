@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Streaming analytics - live</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#6b7280; --line:#e5e7eb;
+          --a:#2563eb; --b:#0f766e; --warn:#b45309; --bad:#b91c1c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:baseline; gap:12px; padding:16px 24px; }
+  header h1 { font-size:18px; margin:0; }
+  #conn { font-size:12px; color:var(--muted); }
+  main { padding:0 24px 24px; display:grid; gap:16px; grid-template-columns:repeat(12, 1fr); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 16px; }
+  .kpi { grid-column:span 2; }
+  .kpi .label { color:var(--muted); font-size:12px; }
+  .kpi .value { font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .wide { grid-column:span 8; } .side { grid-column:span 4; } .half { grid-column:span 6; }
+  h2 { font-size:13px; margin:0 0 8px; color:var(--muted); font-weight:600; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  td, th { padding:4px 6px; border-bottom:1px solid var(--line); text-align:right; }
+  td:first-child, th:first-child { text-align:left; }
+  .bar { height:18px; background:var(--a); border-radius:3px; }
+  .funnel div { display:flex; align-items:center; gap:8px; margin:4px 0; }
+  .funnel span { width:100px; flex:none; white-space:nowrap; color:var(--muted); }
+  svg text { font-size:11px; fill:var(--muted); }
+  .legend { font-size:12px; color:var(--muted); } .legend b { display:inline-block; width:10px; height:3px; margin:0 4px 3px 10px; }
+  @media (max-width: 900px) { .kpi { grid-column:span 6; } .wide, .side, .half { grid-column:span 12; } }
+</style>
+</head>
+<body>
+<header><h1>Clickstream - live metrics</h1><span id="conn">connecting...</span></header>
+<main>
+  <div class="card kpi"><div class="label">Events counted</div><div class="value" id="k-events">-</div></div>
+  <div class="card kpi"><div class="label">Revenue</div><div class="value" id="k-revenue">-</div></div>
+  <div class="card kpi"><div class="label">Conversion</div><div class="value" id="k-conv">-</div></div>
+  <div class="card kpi"><div class="label">Active users (last window)</div><div class="value" id="k-users">-</div></div>
+  <div class="card kpi"><div class="label">Late / too late</div><div class="value" id="k-late">-</div></div>
+  <div class="card kpi"><div class="label">Dead letters</div><div class="value" id="k-dlq">-</div></div>
+
+  <div class="card wide">
+    <h2>Per-minute windows <span class="legend"><b style="background:var(--a)"></b>page views
+      <b style="background:var(--b)"></b>revenue</span></h2>
+    <svg id="chart" viewBox="0 0 800 240" width="100%" height="240" preserveAspectRatio="none"></svg>
+  </div>
+  <div class="card side"><h2>Funnel (all windows)</h2><div class="funnel" id="funnel"></div></div>
+
+  <div class="card half"><h2>Revenue by region</h2><table id="regions"></table></div>
+  <div class="card half"><h2>Functions</h2><table id="functions"></table></div>
+</main>
+<script>
+const fmt = new Intl.NumberFormat();
+const money = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" });
+const $ = (id) => document.getElementById(id);
+
+function path(points) {
+  return points.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" ");
+}
+
+function drawChart(windows) {
+  const svg = $("chart"), W = 800, H = 240, pad = 28;
+  if (!windows.length) { svg.innerHTML = ""; return; }
+  const maxV = Math.max(...windows.map(w => w.page_views), 1);
+  const maxR = Math.max(...windows.map(w => w.revenue), 1);
+  const x = (i) => pad + (windows.length === 1 ? 0 : i * (W - 2 * pad) / (windows.length - 1));
+  const yV = (v) => H - pad - v / maxV * (H - 2 * pad);
+  const yR = (v) => H - pad - v / maxR * (H - 2 * pad);
+  const views = windows.map((w, i) => [x(i), yV(w.page_views)]);
+  const rev = windows.map((w, i) => [x(i), yR(w.revenue)]);
+  const label = (ms) => new Date(ms).toISOString().slice(11, 16);
+  const open = windows.filter(w => !w.is_final).map(w => windows.indexOf(w));
+  const shade = open.length ? `<rect x="${x(open[0]) - 4}" y="${pad / 2}" width="${W - pad - x(open[0]) + 8}"
+      height="${H - 1.5 * pad}" fill="#f3f4f6"/><text x="${x(open[0])}" y="${pad / 2 + 10}">open</text>` : "";
+  svg.innerHTML = `${shade}
+    <line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${H - pad}" stroke="#e5e7eb"/>
+    <path d="${path(views)}" fill="none" stroke="var(--a)" stroke-width="2"/>
+    <path d="${path(rev)}" fill="none" stroke="var(--b)" stroke-width="2"/>
+    <text x="${pad}" y="${H - 8}">${label(windows[0].window_ms)}</text>
+    <text x="${W - pad}" y="${H - 8}" text-anchor="end">${label(windows[windows.length - 1].window_ms)}</text>
+    <text x="${pad}" y="${pad - 6}">${fmt.format(maxV)} views / ${money.format(maxR)}</text>`;
+}
+
+function render(s) {
+  const t = s.totals, last = s.windows[s.windows.length - 1];
+  $("k-events").textContent = fmt.format(t.events);
+  $("k-revenue").textContent = money.format(t.revenue);
+  $("k-conv").textContent = (t.conversion_rate * 100).toFixed(2) + "%";
+  $("k-users").textContent = last ? fmt.format(last.active_users) : "-";
+  $("k-late").textContent = fmt.format(t.late_events) + " / " + fmt.format(t.too_late);
+  $("k-dlq").textContent = fmt.format(t.dead_letters);
+  drawChart(s.windows);
+
+  const steps = [["page views", t.page_views], ["add to cart", t.add_to_cart],
+                 ["checkout", t.checkouts], ["purchase", t.purchases]];
+  $("funnel").innerHTML = steps.map(([name, n]) =>
+    `<div><span>${name}</span><div class="bar" style="width:${t.page_views ? n / t.page_views * 100 : 0}%"></div>
+     ${fmt.format(n)}</div>`).join("");
+
+  $("regions").innerHTML = "<tr><th>Region</th><th>Views</th><th>Purchases</th><th>Revenue</th></tr>" +
+    s.regions.map(r => `<tr><td>${r.region}</td><td>${fmt.format(r.page_views)}</td>
+      <td>${fmt.format(r.purchases)}</td><td>${money.format(r.revenue)}</td></tr>`).join("");
+
+  const fns = Object.entries(s.pipeline).filter(([, v]) => typeof v === "object");
+  $("functions").innerHTML = "<tr><th>Function</th><th>Lag</th><th>Invocations</th><th>Retries</th><th>To DLQ</th></tr>" +
+    fns.map(([name, f]) => `<tr><td>${name}</td><td>${fmt.format(f.lag)}</td><td>${fmt.format(f.invocations)}</td>
+      <td>${f.retries}</td><td>${f.sent_to_dlq}</td></tr>`).join("");
+}
+
+function connect() {
+  const es = new EventSource("/api/stream");
+  es.onopen = () => { $("conn").textContent = "live"; };
+  es.onmessage = (m) => {
+    const s = JSON.parse(m.data);
+    render(s);
+    $("conn").textContent = "live - updated " + new Date(s.generated_at * 1000).toLocaleTimeString();
+  };
+  es.onerror = () => { $("conn").textContent = "reconnecting..."; };
+}
+fetch("/api/summary").then(r => r.json()).then(render).finally(connect);
+</script>
+</body>
+</html>
