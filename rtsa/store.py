@@ -46,6 +46,15 @@ CREATE TABLE IF NOT EXISTS state (
     key         TEXT PRIMARY KEY,
     value       INTEGER
 );
+CREATE TABLE IF NOT EXISTS alerts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    window_ms   INTEGER NOT NULL,
+    metric      TEXT NOT NULL,
+    value       REAL NOT NULL,
+    baseline    REAL NOT NULL,
+    zscore      REAL NOT NULL,
+    UNIQUE (window_ms, metric)
+);
 CREATE TABLE IF NOT EXISTS dead_letters (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     reason      TEXT NOT NULL,
@@ -144,6 +153,32 @@ class MetricsStore:
                FROM windows w JOIN window_metrics m USING (window_ms)
                GROUP BY w.window_ms ORDER BY w.window_ms DESC LIMIT ?""", (limit,)).fetchall()
         return [dict(r) for r in reversed(rows)]
+
+    WINDOW_TOTALS = """SELECT window_ms, SUM(page_views) AS page_views, SUM(add_to_cart) AS add_to_cart,
+                              SUM(checkouts) AS checkouts, SUM(purchases) AS purchases,
+                              SUM(revenue) AS revenue, SUM(late_events) AS late_events
+                       FROM window_metrics"""
+
+    def window_totals(self, window_ms: int) -> dict:
+        row = self.conn.execute(self.WINDOW_TOTALS + " WHERE window_ms = ? GROUP BY window_ms",
+                                (window_ms,)).fetchone()
+        return dict(row) if row else None
+
+    def final_windows_before(self, window_ms: int, limit: int) -> list:
+        rows = self.conn.execute(
+            self.WINDOW_TOTALS + """ WHERE window_ms < ?
+                AND window_ms IN (SELECT window_ms FROM windows WHERE is_final = 1)
+                GROUP BY window_ms ORDER BY window_ms DESC LIMIT ?""", (window_ms, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_alert(self, window_ms: int, metric: str, value: float, baseline: float, zscore: float) -> None:
+        with self.transaction() as conn:
+            conn.execute("INSERT OR IGNORE INTO alerts (window_ms, metric, value, baseline, zscore) "
+                         "VALUES (?, ?, ?, ?, ?)", (window_ms, metric, value, baseline, zscore))
+
+    def alerts(self, limit: int = 20) -> list:
+        rows = self.conn.execute("SELECT * FROM alerts ORDER BY window_ms DESC, metric LIMIT ?", (limit,))
+        return [dict(r) for r in rows]
 
     def by_region(self) -> list:
         rows = self.conn.execute(

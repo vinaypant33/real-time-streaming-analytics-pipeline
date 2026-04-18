@@ -49,12 +49,16 @@ def _corrupt(event: dict, rng: random.Random) -> dict:
 
 def generate(n: int, seed: int = 42, start: dt.datetime = DEFAULT_START, rate_per_sec: float = 40.0,
              n_users: int = 2000, late_fraction: float = 0.03, max_lateness_s: float = 120.0,
-             duplicate_fraction: float = 0.005, bad_fraction: float = 0.01):
+             duplicate_fraction: float = 0.005, bad_fraction: float = 0.01, payment_outage=None):
     """Yield n events as dicts, in the order they arrive at the stream.
 
     Event time moves forward with exponential gaps (``rate_per_sec`` on
     average). Late events carry an event time up to ``max_lateness_s`` older
     than their arrival position.
+
+    ``payment_outage=(from_s, to_s)``, in seconds after ``start``, simulates a
+    broken payment provider: users still reach checkout but no purchase
+    succeeds. Used to show the anomaly alerts firing.
     """
     rng = random.Random(seed)
     clock = start
@@ -67,6 +71,10 @@ def generate(n: int, seed: int = 42, start: dt.datetime = DEFAULT_START, rate_pe
             continue
 
         event_type = rng.choices(EVENT_TYPES, EVENT_WEIGHTS)[0]
+        if payment_outage and event_type == "purchase":
+            offset = (clock - start).total_seconds()
+            if payment_outage[0] <= offset < payment_outage[1]:
+                event_type = "checkout"
         user = rng.randrange(n_users)
         event_time = clock
         if rng.random() < late_fraction:

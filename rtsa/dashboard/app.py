@@ -24,6 +24,7 @@ def snapshot(db_path: str, status_fn=None, windows: int = 30) -> dict:
             "windows": store.windows(windows),
             "regions": store.by_region(),
             "dead_letters": store.dead_letter_reasons(),
+            "alerts": store.alerts(),
             "pipeline": status_fn() if status_fn else {},
         }
     finally:

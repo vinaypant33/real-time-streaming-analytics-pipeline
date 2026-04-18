@@ -4,6 +4,7 @@
                                      \\--> events.invalid --[deadletter]--> dead_letters
     any function that exhausts its retries --> events.dlq
 """
+from . import alerts
 from .events import encode
 from .handlers import aggregate, deadletter, validate
 from .lambda_runtime import EventSourceMapping
@@ -15,7 +16,7 @@ RAW, CLEAN, INVALID, DLQ = "events.raw", "events.clean", "events.invalid", "even
 
 class Pipeline:
     def __init__(self, store: MetricsStore, partitions: int = 4, window_s: int = 60,
-                 allowed_lateness_s: int = 30, batch_size: int = 100, on_finalized=None):
+                 allowed_lateness_s: int = 30, batch_size: int = 100, on_finalized=alerts.on_finalized):
         self.store = store
         self.window_s = window_s
         self.broker = Broker()

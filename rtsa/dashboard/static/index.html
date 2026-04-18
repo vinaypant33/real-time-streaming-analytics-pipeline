@@ -23,6 +23,7 @@
   td, th { padding:4px 6px; border-bottom:1px solid var(--line); text-align:right; }
   td:first-child, th:first-child { text-align:left; }
   .bar { height:18px; background:var(--a); border-radius:3px; }
+  .alert td { color:var(--bad); }
   .funnel div { display:flex; align-items:center; gap:8px; margin:4px 0; }
   .funnel span { width:100px; flex:none; white-space:nowrap; color:var(--muted); }
   svg text { font-size:11px; fill:var(--muted); }
@@ -49,6 +50,8 @@
 
   <div class="card half"><h2>Revenue by region</h2><table id="regions"></table></div>
   <div class="card half"><h2>Functions</h2><table id="functions"></table></div>
+  <div class="card" style="grid-column:span 12"><h2>Alerts (z-score against previous final windows)</h2>
+    <table id="alerts"></table></div>
 </main>
 <script>
 const fmt = new Intl.NumberFormat();
@@ -106,6 +109,15 @@ function render(s) {
   $("functions").innerHTML = "<tr><th>Function</th><th>Lag</th><th>Invocations</th><th>Retries</th><th>To DLQ</th></tr>" +
     fns.map(([name, f]) => `<tr><td>${name}</td><td>${fmt.format(f.lag)}</td><td>${fmt.format(f.invocations)}</td>
       <td>${f.retries}</td><td>${f.sent_to_dlq}</td></tr>`).join("");
+  renderAlerts(s.alerts || []);
+}
+
+function renderAlerts(alerts) {
+  $("alerts").innerHTML = alerts.length
+    ? "<tr><th>Window</th><th>Metric</th><th>Value</th><th>Baseline</th><th>z</th></tr>" +
+      alerts.map(a => `<tr class="alert"><td>${new Date(a.window_ms).toISOString().slice(11, 16)}</td>
+        <td>${a.metric}</td><td>${fmt.format(a.value)}</td><td>${fmt.format(a.baseline)}</td><td>${a.zscore}</td></tr>`).join("")
+    : "<tr><td>No anomalies in the final windows.</td></tr>";
 }
 
 function connect() {

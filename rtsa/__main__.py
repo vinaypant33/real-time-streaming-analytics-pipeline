@@ -27,12 +27,18 @@ def print_windows(store: MetricsStore, limit: int) -> None:
               f"{w['late_events']:>5}")
 
 
+def outage(value: str):
+    """'600:720' -> (600, 720) seconds after the stream starts."""
+    start, end = (float(x) for x in value.split(":"))
+    return start, end
+
+
 def cmd_run(args) -> None:
     if args.db != ":memory:" and os.path.exists(args.db):
         os.remove(args.db)
     store = MetricsStore(args.db)
     started = time.perf_counter()
-    pipeline = run(generate(args.events, seed=args.seed, rate_per_sec=args.rate), store,
+    pipeline = run(generate(args.events, seed=args.seed, rate_per_sec=args.rate, payment_outage=args.outage), store,
                    partitions=args.partitions, window_s=args.window, allowed_lateness_s=args.lateness,
                    batch_size=args.batch_size)
     elapsed = time.perf_counter() - started
@@ -43,7 +49,10 @@ def cmd_run(args) -> None:
     print(f"\ncounted {t['events']:,}  late-but-counted {t['late_events']:,}  too late {t['too_late']:,}  "
           f"dead letters {t['dead_letters']:,}  final windows {t['final_windows']}")
     print(f"revenue {t['revenue']:,.2f}  conversion (purchases / page views) {t['conversion_rate']:.2%}")
-    print(f"dead-letter reasons: {store.dead_letter_reasons()}\n")
+    print(f"dead-letter reasons: {store.dead_letter_reasons()}")
+    for a in reversed(store.alerts()):
+        print(f"ALERT {_fmt_window(a['window_ms'])} {a['metric']}: {a['value']} vs baseline {a['baseline']} (z={a['zscore']})")
+    print()
     for m in pipeline.mappings:
         d = sorted(m.stats.durations_ms)
         p95 = d[int(len(d) * 0.95) - 1] if d else 0
@@ -85,6 +94,7 @@ def main(argv=None) -> None:
     r.add_argument("--batch-size", type=int, default=100)
     r.add_argument("--db", default=":memory:")
     r.add_argument("--show", type=int, default=10, help="windows to print")
+    r.add_argument("--outage", type=outage, help="simulate a payment outage, e.g. 600:720 (seconds of event time)")
     r.set_defaults(func=cmd_run)
 
     lv = sub.add_parser("live", help="run a paced live stream and serve the dashboard")
