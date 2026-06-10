@@ -18,7 +18,7 @@ def _window(store, window_ms, views, purchases, revenue_each=10.0):
 def test_zscore_needs_variation():
     assert zscore(5, [5, 5, 5]) is None
     assert zscore(5, [1]) is None
-    assert round(zscore(4, [1, 2, 3]), 2) == 2.0
+    assert round(zscore(4, [1, 2, 3]), 2) == 1.35  # 0.6745 * (4 - 2) / 1
 
 
 def test_no_alert_without_enough_history():
@@ -46,3 +46,18 @@ def test_normal_traffic_raises_nothing():
     run(generate(30_000, seed=11), s)
     assert s.alerts() == []
 
+
+
+def test_payment_outage_is_detected():
+    s = MetricsStore()
+    run(generate(30_000, seed=11, payment_outage=(300, 360)), s)
+    alerts = s.alerts()
+    assert {a["metric"] for a in alerts} >= {"revenue", "conversion_rate"}
+    assert all(a["zscore"] < 0 for a in alerts)
+
+
+def test_outage_spanning_two_windows_alerts_on_both():
+    s = MetricsStore()
+    run(generate(40_000, seed=11, payment_outage=(300, 420)), s)
+    windows = {a["window_ms"] for a in s.alerts() if a["metric"] == "revenue"}
+    assert len(windows) == 2
