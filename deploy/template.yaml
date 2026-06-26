@@ -1,0 +1,47 @@
+# AWS SAM template for the validate function on a real Kinesis stream.
+# UNTESTED: never deployed; kept to show how the local pieces map to AWS.
+#   sam build && sam deploy --guided
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Clickstream validation on Kinesis + Lambda
+
+Resources:
+  RawStream:
+    Type: AWS::Kinesis::Stream
+    Properties: { ShardCount: 4 }
+  CleanStream:
+    Type: AWS::Kinesis::Stream
+    Properties: { ShardCount: 4 }
+  InvalidStream:
+    Type: AWS::Kinesis::Stream
+    Properties: { ShardCount: 1 }
+  FailureQueue:
+    Type: AWS::SQS::Queue
+
+  ValidateFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ..
+      Handler: rtsa.adapters.kinesis.validate_handler
+      Runtime: python3.12
+      MemorySize: 256
+      Timeout: 60
+      Environment:
+        Variables:
+          CLEAN_STREAM: !Ref CleanStream
+          INVALID_STREAM: !Ref InvalidStream
+      Policies:
+        - KinesisCrudPolicy: { StreamName: !Ref CleanStream }
+        - KinesisCrudPolicy: { StreamName: !Ref InvalidStream }
+        - SQSSendMessagePolicy: { QueueName: !GetAtt FailureQueue.QueueName }
+      Events:
+        Raw:
+          Type: Kinesis
+          Properties:
+            Stream: !GetAtt RawStream.Arn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 100
+            MaximumRetryAttempts: 2
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            DestinationConfig:
+              OnFailure: { Destination: !GetAtt FailureQueue.Arn }
