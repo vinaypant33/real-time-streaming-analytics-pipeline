@@ -3,6 +3,7 @@
     python -m rtsa run --events 50000          # replay a synthetic stream and print a summary
     python -m rtsa live --port 8050            # paced live stream + dashboard at http://127.0.0.1:8050
     python -m rtsa windows --db metrics.db     # show the last windows of a metrics store
+    python -m rtsa bench                       # throughput and batch latency vs batch size
 """
 import argparse
 import datetime as dt
@@ -75,6 +76,16 @@ def cmd_live(args) -> None:
     create_app(args.db, runner.status).run(host=args.host, port=args.port, threaded=True)
 
 
+def cmd_bench(args) -> None:
+    from .bench import bench
+
+    rows = bench(args.events, args.batch_sizes)
+    print(f"{'batch':>6} {'events/s':>9} {'invocations':>11} {'agg p50 ms':>10} {'agg p95 ms':>10} {'counted':>8} {'too late':>8}")
+    for r in rows:
+        print(f"{r['batch_size']:>6} {r['events_per_s']:>9,} {r['invocations']:>11,} {r['aggregate_p50_ms']:>10} "
+              f"{r['aggregate_p95_ms']:>10} {r['counted']:>8,} {r['too_late']:>8,}")
+
+
 def cmd_windows(args) -> None:
     store = MetricsStore(args.db)
     print_windows(store, args.show)
@@ -113,6 +124,11 @@ def main(argv=None) -> None:
     w.add_argument("--db", default="metrics.db")
     w.add_argument("--show", type=int, default=15)
     w.set_defaults(func=cmd_windows)
+
+    b = sub.add_parser("bench", help="throughput and latency for several batch sizes")
+    b.add_argument("--events", type=int, default=50_000)
+    b.add_argument("--batch-sizes", type=lambda v: [int(x) for x in v.split(",")], default=[10, 50, 100, 500])
+    b.set_defaults(func=cmd_bench)
 
     args = ap.parse_args(argv)
     args.func(args)
