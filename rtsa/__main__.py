@@ -87,6 +87,8 @@ def cmd_bench(args) -> None:
 
 
 def cmd_windows(args) -> None:
+    if not os.path.exists(args.db):
+        raise SystemExit(f"no metrics database at {args.db}; create one with: python -m rtsa run --db {args.db}")
     store = MetricsStore(args.db)
     print_windows(store, args.show)
 
